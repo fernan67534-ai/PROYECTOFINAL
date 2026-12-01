@@ -16,6 +16,7 @@ public class BackgroundComponent extends GameComponent {
     private final List<ImageIcon> framesNivel1;
     private final List<ImageIcon> framesNivel2;
     private List<ImageIcon> framesActivos;
+    private ImageIcon customBackground;
 
     public BackgroundComponent(int width, int height) {
         super(0, 0, width, height);
@@ -26,16 +27,12 @@ public class BackgroundComponent extends GameComponent {
         this.framesNivel1 = new ArrayList<>();
         this.framesNivel2 = new ArrayList<>();
 
-        // Rutas físicas base de tu entorno de compilación en IntelliJ
         String[] pathsToTest = {
                 "src/main/resources/",
                 "resources/",
                 "src/resources/"
         };
 
-        // =========================================================================
-        // 🎞️ SET 1 CORREGIDO: Escanea de la subcarpeta background_frames.png (0 a 54)
-        // =========================================================================
         String hashBase = "96ea36be2206410ffc5204f668253b7a4Ht8oNM3F7Fkbm7f-";
         String folderName = "background_frames.png/";
 
@@ -43,7 +40,6 @@ public class BackgroundComponent extends GameComponent {
             String filename = hashBase + i + ".png";
             ImageIcon loadedIcon = null;
 
-            // Intento 1: Carga portable nativa mediante Classpath (con carpeta intermedia)
             try {
                 URL resourceUrl = getClass().getResource("/" + folderName + filename);
                 if (resourceUrl == null) resourceUrl = getClass().getResource("/image/" + folderName + filename);
@@ -52,7 +48,6 @@ public class BackgroundComponent extends GameComponent {
                 }
             } catch (Exception ignored) {}
 
-            // Intento 2: Búsqueda física de respaldo en el sistema de archivos
             if (loadedIcon == null || loadedIcon.getIconWidth() == -1) {
                 for (String basePath : pathsToTest) {
                     File file = new File(basePath + folderName + filename);
@@ -67,11 +62,7 @@ public class BackgroundComponent extends GameComponent {
                 framesNivel1.add(loadedIcon);
             }
         }
-        System.out.println("[BackgroundComponent] Éxito: Se indexaron " + framesNivel1.size() + " fotogramas en background_frames.png");
 
-        // =========================================================================
-        // 🎞️ SET 2: PRECARGA DE LA ANIMACIÓN COMPLEMENTARIA EN LA RAÍZ (1 AL 22)
-        // =========================================================================
         for (int i = 1; i <= 22; i++) {
             String filename = "bg (" + i + ").png";
             ImageIcon loadedIcon = null;
@@ -99,18 +90,61 @@ public class BackgroundComponent extends GameComponent {
                 framesNivel2.add(loadedIcon);
             }
         }
-        System.out.println("[BackgroundComponent] Éxito: Se indexaron " + framesNivel2.size() + " fotogramas de la raíz bg(X).png");
 
-        // Arranca con el set 1 original en el Nivel 1
         this.framesActivos = framesNivel1;
         actualizarImagenEnCache();
     }
 
-    public void cambiarFondoPorNivel(int nivelActual) {
-        if (nivelActual % 2 != 0) {
-            this.framesActivos = framesNivel1; // Set original en niveles impares (1, 3, 5...)
+    /**
+     * Carga y aplica la imagen de fondo definida en la entidad Level de SQLite.
+     * Si la ruta no existe o es inválida, limpia la anterior y usa el fondo predeterminado.
+     */
+    public void setBackgroundImage(String resourcePath) {
+        this.customBackground = null; // Limpia primero el fondo del nivel previo
+
+        if (resourcePath != null && !resourcePath.isBlank()) {
+            try {
+                URL url = getClass().getResource(resourcePath);
+                if (url != null) {
+                    this.customBackground = new ImageIcon(url);
+                } else {
+                    File file = new File(resourcePath);
+                    if (!file.exists()) {
+                        String clean = resourcePath.startsWith("/") ? resourcePath.substring(1) : resourcePath;
+                        file = new File("src/main/resources/" + clean);
+                    }
+                    if (file.exists() && file.isFile()) {
+                        this.customBackground = new ImageIcon(file.getAbsolutePath());
+                    } else {
+                        System.err.println("[BackgroundComponent] Ruta de imagen no encontrada: " + resourcePath + ". Usando fondo predeterminado.");
+                    }
+                }
+            } catch (Exception e) {
+                System.err.println("[BackgroundComponent] Error al cargar imagen de nivel: " + e.getMessage());
+            }
+        }
+
+        if (this.customBackground != null && this.customBackground.getIconWidth() > 0) {
+            ImageCache.getInstance().addImage("background", this.customBackground);
         } else {
-            this.framesActivos = framesNivel2; // Set nuevo en niveles pares (2, 4, 6...)
+            this.customBackground = null;
+            this.framesActivos = framesNivel1;
+            this.frameActual = 0;
+            actualizarImagenEnCache();
+        }
+
+        this.repaint();
+        if (getParent() != null) {
+            getParent().repaint();
+        }
+    }
+
+    public void cambiarFondoPorNivel(int nivelActual) {
+        this.customBackground = null;
+        if (nivelActual % 2 != 0) {
+            this.framesActivos = framesNivel1;
+        } else {
+            this.framesActivos = framesNivel2;
         }
         this.frameActual = 0;
         this.ultimoTiempoFrame = System.currentTimeMillis();
@@ -119,6 +153,8 @@ public class BackgroundComponent extends GameComponent {
     }
 
     public void actualizarAnimacion() {
+        // Si el nivel de BD tiene una imagen fija personalizada, no la sobrescribe con los frames
+        if (customBackground != null) return;
         if (framesActivos == null || framesActivos.isEmpty()) return;
 
         long tiempoActual = System.currentTimeMillis();
@@ -136,6 +172,10 @@ public class BackgroundComponent extends GameComponent {
     }
 
     private void actualizarImagenEnCache() {
+        if (customBackground != null) {
+            ImageCache.getInstance().addImage("background", customBackground);
+            return;
+        }
         if (framesActivos != null && !framesActivos.isEmpty() && frameActual < framesActivos.size()) {
             ImageIcon frameIcon = framesActivos.get(frameActual);
             if (frameIcon != null) {

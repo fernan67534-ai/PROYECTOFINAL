@@ -42,7 +42,6 @@ public final class MusicPlayer {
                 Platform.startup(() -> {});
                 fxInitialized = true;
             } catch (IllegalStateException e) {
-                // El toolkit de JavaFX ya estaba iniciado previamente
                 fxInitialized = true;
             }
         }
@@ -74,6 +73,19 @@ public final class MusicPlayer {
         play(track, true);
     }
 
+    /**
+     * Reproduce la pista específica configurada en la entidad Level de la base de datos.
+     * Si el nivel tiene "NONE" o está vacío, detiene la música anterior sin dejar pista residual.
+     */
+    public void playLevelMusic(String resourcePath) {
+        if (resourcePath == null || resourcePath.isBlank() || resourcePath.equalsIgnoreCase("NONE")) {
+            stop();
+            return;
+        }
+        lastLevelMusic = resourcePath;
+        play(resourcePath, true);
+    }
+
     public void playWinMusic() {
         play(WIN_MUSIC, false);
     }
@@ -93,6 +105,8 @@ public final class MusicPlayer {
                     currentPlayer.setCycleCount(MediaPlayer.INDEFINITE);
                 }
                 currentPlayer.play();
+            } else {
+                System.err.println("[MusicPlayer] No se pudo reproducir la pista: " + path);
             }
         });
     }

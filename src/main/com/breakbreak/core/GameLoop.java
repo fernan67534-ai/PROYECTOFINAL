@@ -42,7 +42,7 @@ public class GameLoop implements ActionListener {
     private double vx = 3.0;
     private double vy = -3.0;
     private int lives = 3;
-    private int totalBlocks = 42;
+    private int totalBlocks = 0;
     private int destroyedBlocks = 0;
     private int score = 0;
 
@@ -65,8 +65,9 @@ public class GameLoop implements ActionListener {
         this.ball = ball;
         this.paddle = paddle;
         this.border = border;
-        this.blocks = blocks;
         this.hearts = hearts;
+
+        setBlocks(blocks);
 
         this.timer = new Timer(DELAY_MS, this);
         this.timer.setCoalesce(true);
@@ -77,6 +78,67 @@ public class GameLoop implements ActionListener {
 
         syncCoordinates();
         this.timer.start();
+    }
+
+    public int getScore() {
+        return this.score;
+    }
+
+    public void setBlocks(BlockComponent[][] nuevosBloques) {
+        this.blocks = nuevosBloques;
+        this.destroyedBlocks = 0;
+        this.totalBlocks = 0;
+        if (nuevosBloques != null) {
+            for (int r = 0; r < nuevosBloques.length; r++) {
+                if (nuevosBloques[r] != null) {
+                    for (int c = 0; c < nuevosBloques[r].length; c++) {
+                        if (nuevosBloques[r][c] != null) {
+                            this.totalBlocks++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void resetPositionsAdaptive() {
+        int arenaH = (host != null && host.getHeight() > 0) ? host.getHeight() : 740;
+        int paddleY = arenaH - 140;
+        int ballY = paddleY - 110;
+
+        if (ball != null) {
+            ball.setSize(26, 26);
+            ball.setLocation(227, ballY);
+        }
+        if (paddle != null) {
+            paddle.setBounds(195, paddleY, 90, 20);
+        }
+        syncCoordinates();
+    }
+
+    public void nextRound() {
+        this.state = State.READY;
+        this.ballAttached = true;
+        this.vx = 3.0;
+        this.vy = -3.0;
+
+        this.damageMultiplier = 1;
+        this.scoreMultiplier = 1;
+        this.stickyPaddle = false;
+        this.armoredPaddle = false;
+        this.shootingMode = false;
+
+        for (BolaFuego f : bolasFuegoActivas) { if (f != null && host != null) host.remove(f); }
+        bolasFuegoActivas.clear();
+        for (ReclutaComponent r : escuadronAliado) { if (r != null && host != null) host.remove(r); }
+        escuadronAliado.clear();
+
+        if (powerUpManager != null) powerUpManager.clear();
+        if (bonoSidebarPanel != null) bonoSidebarPanel.reset();
+
+        resetPositionsAdaptive();
+        if (host != null) host.repaint();
+        if (timer != null && !timer.isRunning()) timer.start();
     }
 
     public void syncCoordinates() {
@@ -91,7 +153,7 @@ public class GameLoop implements ActionListener {
 
     public void start() {
         if (state == State.READY || state == State.PAUSED) {
-            state = State.RUNNING; // Inicia el movimiento al darle Start/Jugar
+            state = State.RUNNING;
             if (timer != null && !timer.isRunning()) timer.start();
         }
     }
@@ -104,35 +166,8 @@ public class GameLoop implements ActionListener {
     }
 
     public void resetGameParaSiguienteNivel(BlockComponent[][] nuevosBloques) {
-        this.blocks = nuevosBloques;
-        this.destroyedBlocks = 0;
-        this.state = State.READY;
-        this.ballAttached = true;
-        this.vx = 3.0;
-        this.vy = -3.0;
-
-        this.damageMultiplier = 1;
-        this.scoreMultiplier = 1;
-        this.stickyPaddle = false;
-        this.armoredPaddle = false;
-        this.shootingMode = false;
-
-        if (ball != null) ball.setSize(26, 26);
-        if (paddle != null) paddle.setBounds(195, 540, 90, 20);
-
-        for (BolaFuego f : bolasFuegoActivas) { if (f != null && host != null) host.remove(f); }
-        bolasFuegoActivas.clear();
-        for (ReclutaComponent r : escuadronAliado) { if (r != null && host != null) host.remove(r); }
-        escuadronAliado.clear();
-
-        if (powerUpManager != null) powerUpManager.clear();
-        if (bonoSidebarPanel != null) bonoSidebarPanel.reset();
-
-        if (ball != null) ball.setLocation(227, 450);
-        if (paddle != null) paddle.setLocation(195, 540);
-        syncCoordinates();
-        if (host != null) host.repaint();
-        if (timer != null) timer.start();
+        setBlocks(nuevosBloques);
+        nextRound();
     }
 
     public void resetGame() {
@@ -149,9 +184,6 @@ public class GameLoop implements ActionListener {
         this.ballAttached = false;
         this.armoredPaddle = false;
         this.shootingMode = false;
-
-        if (ball != null) ball.setSize(26, 26);
-        if (paddle != null) paddle.setBounds(195, 540, 90, 20);
 
         for (BolaFuego f : bolasFuegoActivas) { if (f != null && host != null) host.remove(f); }
         bolasFuegoActivas.clear();
@@ -174,9 +206,7 @@ public class GameLoop implements ActionListener {
             }
         }
 
-        if (ball != null) ball.setLocation(227, 450);
-        if (paddle != null) paddle.setLocation(195, 540);
-        syncCoordinates();
+        resetPositionsAdaptive();
         if (host != null) host.repaint();
         if (timer != null) timer.start();
     }
@@ -227,7 +257,7 @@ public class GameLoop implements ActionListener {
 
         // COLISIÓN CONTRA LA PALETA
         if (vy > 0 && ball.getBounds() != null && paddle.getBounds() != null && ball.getBounds().intersects(paddle.getBounds())) {
-            SoundPlayer.getInstance().playBounce(); // <-- EFECTO DE SONIDO: Rebote en paleta
+            SoundPlayer.getInstance().playBounce();
 
             if (this.stickyPaddle) {
                 this.ballAttached = true;
@@ -257,7 +287,7 @@ public class GameLoop implements ActionListener {
             for (int c = 0; c < blocks[r].length; c++) {
                 BlockComponent block = blocks[r][c];
                 if (block != null && block.isVisible() && !block.isDestroyed() && ball.getBounds() != null && ball.getBounds().intersects(block.getBounds())) {
-                    SoundPlayer.getInstance().playBlock(); // <-- EFECTO DE SONIDO: Rebote en bloque
+                    SoundPlayer.getInstance().playBlock();
 
                     vy = -vy;
                     ball.setVy((int)Math.round(vy));
@@ -303,7 +333,7 @@ public class GameLoop implements ActionListener {
             long now = System.currentTimeMillis();
             if (now - lastShotTime > 600) {
                 lastShotTime = now;
-                SoundPlayer.getInstance().playLaser(); // <-- EFECTO DE SONIDO: Disparo de láser
+                SoundPlayer.getInstance().playLaser();
 
                 int centroRaquetaX = paddle.getX() + (paddle.getWidth() / 2) - 16;
                 int spawnY = paddle.getY() - 32;
@@ -331,7 +361,7 @@ public class GameLoop implements ActionListener {
                 for (int c = 0; c < blocks[r].length; c++) {
                     BlockComponent b = blocks[r][c];
                     if (b != null && b.isVisible() && !b.isDestroyed() && fuego.getBounds().intersects(b.getBounds())) {
-                        SoundPlayer.getInstance().playBlock(); // Sonido al destruir bloque con láser
+                        SoundPlayer.getInstance().playBlock();
                         if (host != null) host.remove(fuego);
                         bolasFuegoActivas.remove(fuego);
                         boolean broken = false;
@@ -362,7 +392,6 @@ public class GameLoop implements ActionListener {
                 }
             }
         }
-
         // =========================================================================
         // ⚔️ SIMULACIÓN Y PROCESAMIENTO TÁCTICO DEL ESCUADRÓN DE RECLUTAS ALIADOS
         // =========================================================================
@@ -410,23 +439,19 @@ public class GameLoop implements ActionListener {
         }
 
         // =========================================================================
-        // COMPUERTA DE SEGURIDAD FINAL: VALIDACIÓN DE CAÍDA AL VACÍO (HUD LIMPIO)
+        // COMPUERTA DE SEGURIDAD FINAL: VALIDACIÓN DE CAÍDA AL VACÍO
         // =========================================================================
         if (ball != null && area != null) {
             if (ball.getY() + size >= area.y + area.height) {
-                loseLife(); // Llama al método dedicado de pérdida de vida
+                loseLife();
             }
         }
         if (host != null) host.repaint();
         Toolkit.getDefaultToolkit().sync();
     }
 
-    /**
-     * Gestiona la pérdida de vida, dispara el sonido correspondiente,
-     * reinicia posiciones o detiene el juego en GAME_OVER.
-     */
     public void loseLife() {
-        SoundPlayer.getInstance().playLoseBall(); // <-- EFECTO DE SONIDO: Vida perdida
+        SoundPlayer.getInstance().playLoseBall();
 
         if (timer != null) timer.stop();
         lives--;
@@ -437,9 +462,7 @@ public class GameLoop implements ActionListener {
         escuadronAliado.clear();
 
         if (lives > 0) {
-            ball.setLocation(227, 450);
-            if (paddle != null) paddle.setLocation(195, 540);
-            syncCoordinates();
+            resetPositionsAdaptive();
             vx = 3.0; vy = -3.0; state = State.READY;
             for (GameEventListener l : listeners) { if (l != null) l.onLifeLost(lives); }
             if (timer != null) timer.start();
@@ -451,7 +474,7 @@ public class GameLoop implements ActionListener {
     }
 
     private void checkVictoryConditionInternal() {
-        if (destroyedBlocks >= totalBlocks) {
+        if (totalBlocks > 0 && destroyedBlocks >= totalBlocks) {
             state = State.WIN;
             if (timer != null) timer.stop();
             for (GameEventListener l : listeners) { if (l != null) l.onVictory(score); }
@@ -483,6 +506,7 @@ public class GameLoop implements ActionListener {
     public void setStickyPaddle(boolean active) { this.stickyPaddle = active; if (!active) this.ballAttached = false; }
     public void setArmoredPaddle(boolean active) { this.armoredPaddle = active; }
     public void setScoreMultiplier(int mult) { this.scoreMultiplier = mult; }
+
     public void lanzarPelotaMagnetica() {
         if (state == State.READY || (this.stickyPaddle && this.ballAttached)) {
             this.ballAttached = false;
@@ -501,7 +525,6 @@ public class GameLoop implements ActionListener {
             }
             escuadronAliado.clear();
 
-            // Instanciación táctica simétrica de los dos compañeros de flanco
             ReclutaComponent mikasa = new ReclutaComponent(paddle.getX(), paddle.getY() - 50, "mikasa", -3.5, -4.5);
             ReclutaComponent armin  = new ReclutaComponent(paddle.getX() + paddle.getWidth() - 38, paddle.getY() - 50, "armin", 3.5, -4.5);
 
@@ -516,9 +539,6 @@ public class GameLoop implements ActionListener {
         }
     }
 
-    /**
-     * ⚪ EL RETUMBAR (R): Destruye síncronamente la fila superior completa de la grilla de bloques (Fila 0).
-     */
     public void triggerRumbleEffect() {
         if (blocks == null || blocks.length == 0 || blocks[0] == null) return;
 
@@ -554,9 +574,6 @@ public class GameLoop implements ActionListener {
         checkVictoryConditionInternal();
     }
 
-    /**
-     * ⚪ LA COORDENADA (D): Purga instantáneamente todos los bloques de daño simple activos del lienzo.
-     */
     public void destroyAllBasicBlocks() {
         if (blocks == null) return;
         boolean bloqueDestruido = false;

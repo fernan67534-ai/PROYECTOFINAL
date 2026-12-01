@@ -1,19 +1,28 @@
 package main.com.breakbreak.app;
 
-import main.com.breakbreak.components.*;
+import jakarta.persistence.EntityManagerFactory;
+import main.com.breakbreak.components.admin.LevelAdminPanel;
 import main.com.breakbreak.components.gameplay.*;
 import main.com.breakbreak.components.hud.*;
-import main.com.breakbreak.enums.State;
+import main.com.breakbreak.config.HibernateUtil;
 import main.com.breakbreak.core.GameLoop;
+import main.com.breakbreak.dao.LevelDAO;
+import main.com.breakbreak.dao.ScoreDAO;
+import main.com.breakbreak.entity.Level;
+import main.com.breakbreak.entity.Score;
+import main.com.breakbreak.enums.CollisionType;
+import main.com.breakbreak.enums.State;
+import main.com.breakbreak.service.LevelService;
+import main.com.breakbreak.service.ScoreService;
 import main.com.breakbreak.util.GameEventListener;
 import main.com.breakbreak.util.MusicPlayer;
-import main.com.breakbreak.util.ScoreManager;
 import main.com.breakbreak.util.SoundPlayer;
 
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,28 +40,50 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
 
     private final JButton playButton;
     private final JButton resetButton;
+    private final JButton adminButton;
     private final JButton exitButton;
 
     private PaddleComponent paddle;
     private BallComponent ball;
     private BorderComponent border;
     private BlockComponent[][] blocks;
-    private List<BlockComponent> blockList = new ArrayList<>();
+    private final List<BlockComponent> blockList = new ArrayList<>();
     private GameLoop gameLoop;
     private GameOverPanel gameOverPanel;
+    private WinPanel winPanel;
     private NameEntryPanel nameEntryPanel;
     private BonoSidebarPanel bonoSidebarPanel;
 
-    private final ScoreManager scoreManager = ScoreManager.getInstance();
+    private final LevelService levelService;
+    private final ScoreService scoreService;
+
+    private List<Level> levels = new ArrayList<>();
+    private int currentLevelIndex = 0;
+    private int levelsCompleted = 0;
     private int currentRecord = 0;
-    private int nivelProgreso = 1;
+
+    private boolean pendingWin = false;
+    private boolean scoreSaved = false;
 
     public BrickBreakApp() {
         SoundPlayer.getInstance().preload();
         MusicPlayer.getInstance().preload();
 
+        EntityManagerFactory factory = HibernateUtil.getEntityManagerFactory();
+        this.levelService = new LevelService(new LevelDAO(factory));
+        this.scoreService = new ScoreService(new ScoreDAO(factory));
+
+        Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();
+        GraphicsConfiguration gc = getGraphicsConfiguration();
+        Insets screenInsets = Toolkit.getDefaultToolkit().getScreenInsets(gc);
+        int usableHeight = screenSize.height - screenInsets.top - screenInsets.bottom;
+
+        int baseW = 860;
+        int baseH = Math.min(780, usableHeight - 10);
+        int arenaH = baseH - 40;
+
         setTitle("BREAKBREAK - PARADIS EDITION");
-        setSize(860, 780);
+        setSize(baseW, baseH);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLocationRelativeTo(null);
         setResizable(false);
@@ -61,48 +92,30 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
         getContentPane().setBackground(new Color(10, 10, 10));
 
         gamePanel = new JLayeredPane();
-        gamePanel.setBounds(0, 0, 480, 740);
+        gamePanel.setBounds(0, 0, 480, arenaH);
         gamePanel.setLayout(null);
         getContentPane().add(gamePanel);
 
         sidebarPanel = new JPanel();
-        sidebarPanel.setBounds(480, 0, 380, 740);
+        sidebarPanel.setBounds(480, 0, 380, arenaH);
         sidebarPanel.setBackground(new Color(20, 21, 23));
         sidebarPanel.setLayout(null);
         sidebarPanel.setBorder(BorderFactory.createLineBorder(Color.BLACK, 5));
         getContentPane().add(sidebarPanel);
 
-        border = new BorderComponent(new Rectangle(0, 0, 480, 740));
+        border = new BorderComponent(new Rectangle(0, 0, 480, arenaH));
         Rectangle area = border.getInnerBounds();
 
-        ball = new BallComponent(227, 490, 26, 26);
-        paddle = new PaddleComponent(195, 600, 90, 20);
+        int paddleY = arenaH - 140;
+        int ballY = paddleY - 110;
 
-        background = new BackgroundComponent(480, 740);
+        ball = new BallComponent(227, ballY, 26, 26);
+        paddle = new PaddleComponent(195, paddleY, 90, 20);
+
+        background = new BackgroundComponent(480, arenaH);
         gamePanel.add(background, Integer.valueOf(-10));
 
-        String[] matrixColors = {"blue", "orange", "yellow", "aqua", "cyan", "green"};
-        this.blocks = new BlockComponent[7][6];
-
-        int blockW = 69, blockH = 20;
-        int gridStartX = area.x + 3;
-        int gridStartY = area.y + 15;
-
-        java.util.Random randomCromatico = new java.util.Random();
-
-        for (int r = 0; r < 7; r++) {
-            for (int c = 0; c < 6; c++) {
-                int bx = gridStartX + (c * blockW);
-                int by = gridStartY + (r * blockH);
-
-                String colorAleatorio = matrixColors[randomCromatico.nextInt(matrixColors.length)];
-                BlockComponent block = new BlockComponent(bx, by, blockW, blockH, colorAleatorio);
-
-                this.blocks[r][c] = block;
-                blockList.add(block);
-                gamePanel.add(block);
-            }
-        }
+        this.blocks = new BlockComponent[LevelService.ROWS][LevelService.COLUMNS];
 
         gamePanel.add(ball, Integer.valueOf(0));
         gamePanel.add(paddle, Integer.valueOf(0));
@@ -128,18 +141,18 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
         gamePanel.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override
             public void mousePressed(java.awt.event.MouseEvent e) {
-                if (gameLoop != null) {
+                if (gameLoop != null && playButton.isEnabled()) {
                     gameLoop.lanzarPelotaMagnetica();
                 }
             }
         });
-        gameOverPanel = new GameOverPanel(0, 0, 480, 740);
+        gameOverPanel = new GameOverPanel(0, 0, 480, arenaH);
         gamePanel.add(gameOverPanel, Integer.valueOf(10));
 
-        // Panel emergente de ingreso de nombre al perder (Entregable 6)
         nameEntryPanel = new NameEntryPanel();
+        nameEntryPanel.setLocation(50, (arenaH - NameEntryPanel.PANEL_HEIGHT) / 2);
         gamePanel.add(nameEntryPanel, Integer.valueOf(20));
-        nameEntryPanel.getConfirmButton().addActionListener(e -> saveScoreAndShowGameOver());
+        nameEntryPanel.getConfirmButton().addActionListener(e -> finishGameAndSaveScore(pendingWin));
 
         recordPanel = new RecordPanel();
         scorePanel = new ScorePanel();
@@ -156,16 +169,20 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
         resetButton.setFocusable(false);
         resetButton.setEnabled(false);
 
+        adminButton = new MaterialButton("ADMIN");
+        adminButton.setFont(new Font("Monospaced", Font.BOLD, 12));
+        adminButton.setFocusable(false);
+
         exitButton = new MaterialButton("SALIR");
         exitButton.setFont(new Font("Monospaced", Font.BOLD, 12));
         exitButton.setFocusable(false);
 
-        // Posiciones exactas en el panel derecho
-        recordPanel.setBounds(46, 8, 288, 70);
-        scorePanel.setBounds(46, 85, 288, 136);
-        livePanel.setBounds(66, 228, 248, 136);
-        levelPanel.setBounds(70, 372, 240, 136);
-        bonoSidebarPanel.setBounds(30, 518, 320, 65);
+        double scaleY = arenaH / 740.0;
+        recordPanel.setBounds(46, (int)(8 * scaleY), 288, (int)(70 * scaleY));
+        scorePanel.setBounds(46, (int)(85 * scaleY), 288, (int)(136 * scaleY));
+        livePanel.setBounds(66, (int)(228 * scaleY), 248, (int)(136 * scaleY));
+        levelPanel.setBounds(70, (int)(372 * scaleY), 240, (int)(136 * scaleY));
+        bonoSidebarPanel.setBounds(30, (int)(518 * scaleY), 320, (int)(65 * scaleY));
 
         sidebarPanel.add(recordPanel);
         sidebarPanel.add(scorePanel);
@@ -173,33 +190,33 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
         sidebarPanel.add(levelPanel);
         sidebarPanel.add(bonoSidebarPanel);
 
-        // Botones equilibrados con ancho suficiente para leer REINICIAR completo
-        playButton.setBounds(25, 595, 102, 40);
-        resetButton.setBounds(137, 595, 106, 40);
-        exitButton.setBounds(253, 595, 102, 40);
+        int btnY1 = (int)(592 * scaleY);
+        int btnY2 = (int)(640 * scaleY);
+        playButton.setBounds(35, btnY1, 150, 38);
+        resetButton.setBounds(195, btnY1, 150, 38);
+        adminButton.setBounds(35, btnY2, 150, 38);
+        exitButton.setBounds(195, btnY2, 150, 38);
 
         sidebarPanel.add(playButton);
         sidebarPanel.add(resetButton);
+        sidebarPanel.add(adminButton);
         sidebarPanel.add(exitButton);
-
-        levelPanel.setLevel(nivelProgreso);
 
         gameLoop = new GameLoop(gamePanel, ball, paddle, border, blocks, new ArrayList<>());
         gameLoop.addListener(this);
         gameLoop.setBonoSidebarPanel(bonoSidebarPanel);
 
-        // =========================================================================
-        // 🏁 LISTENERS OPERATIVOS CON CONTROL DE MÚSICA INTEGRADO
-        // =========================================================================
         playButton.addActionListener(e -> {
-            if (gameLoop != null) {
-                if (gameLoop.getState() == main.com.breakbreak.enums.State.RUNNING) {
+            if (gameLoop != null && !levels.isEmpty()) {
+                if (gameLoop.getState() == State.RUNNING) {
                     gameLoop.pause();
                     MusicPlayer.getInstance().stop();
                     playButton.setText("REANUDAR");
                 } else {
                     gameLoop.start();
-                    MusicPlayer.getInstance().playLevelMusic();
+                    if (currentLevelIndex < levels.size()) {
+                        MusicPlayer.getInstance().playLevelMusic(levels.get(currentLevelIndex).getBackgroundAudio());
+                    }
                     playButton.setText("PAUSA");
                     resetButton.setEnabled(true);
                 }
@@ -214,8 +231,25 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
             gamePanel.requestFocusInWindow();
         });
 
+        adminButton.addActionListener(e -> {
+            if (gameLoop != null && gameLoop.getState() == State.RUNNING) {
+                gameLoop.pause();
+                MusicPlayer.getInstance().stop();
+                playButton.setText("REANUDAR");
+            }
+            LevelAdminPanel adminWindow = new LevelAdminPanel();
+            adminWindow.addWindowListener(new WindowAdapter() {
+                @Override
+                public void windowClosed(WindowEvent ev) {
+                    reloadLevelsFromDatabase();
+                }
+            });
+            adminWindow.setVisible(true);
+        });
+
         exitButton.addActionListener(e -> {
             MusicPlayer.getInstance().stop();
+            HibernateUtil.shutdown();
             System.exit(0);
         });
 
@@ -224,17 +258,19 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
             public void windowOpened(WindowEvent e) {
                 gamePanel.requestFocusInWindow();
             }
+
+            @Override
+            public void windowClosing(WindowEvent e) {
+                MusicPlayer.getInstance().stop();
+                HibernateUtil.shutdown();
+            }
         });
 
-        // Cargar historial persistente desde scores.score al iniciar (Entregable 6)
-        scoreManager.load();
-        this.currentRecord = scoreManager.getHighestScore();
-        recordPanel.setRecord(this.currentRecord);
-    }
+        this.currentRecord = 0;
+        recordPanel.setRecord(0);
 
-    // =========================================================================
-    // IMPLEMENTACIÓN DE MÉTODOS DE LA INTERFAZ DE EVENTOS (LISTENERS CON HUD)
-    // =========================================================================
+        reloadLevelsFromDatabase();
+    }
 
     @Override
     public void onScoreChanged(int currentScore) {
@@ -244,6 +280,117 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
             currentRecord = currentScore;
             recordPanel.setRecord(currentRecord);
             recordPanel.repaint();
+        }
+    }
+    private void reloadLevelsFromDatabase() {
+        try {
+            this.levels = levelService.getAllLevels();
+        } catch (Exception e) {
+            this.levels = new ArrayList<>();
+            JOptionPane.showMessageDialog(this, "Error al consultar niveles en SQLite:\n" + e.getMessage(), "Error de Base de Datos", JOptionPane.ERROR_MESSAGE);
+        }
+
+        if (this.levels == null || this.levels.isEmpty()) {
+            playButton.setEnabled(false);
+            playButton.setText("SIN NIVELES");
+            resetButton.setEnabled(false);
+            JOptionPane.showMessageDialog(
+                    this,
+                    "No hay niveles registrados en la base de datos.\nUsa el botón ADMIN para crear al menos un nivel antes de jugar.",
+                    "Base de Datos Vacía",
+                    JOptionPane.WARNING_MESSAGE
+            );
+            return;
+        }
+
+        this.currentLevelIndex = 0;
+        this.levelsCompleted = 0;
+        this.scoreSaved = false;
+        this.pendingWin = false;
+
+        loadLevel(this.levels.get(0));
+        playButton.setEnabled(true);
+        playButton.setText("JUGAR");
+    }
+
+    public void loadLevel(Level level) {
+        if (level == null) return;
+
+        if (gameLoop != null && gameLoop.getState() == State.RUNNING) {
+            gameLoop.pause();
+        }
+
+        removeBlocks();
+
+        String[][] matrix;
+        try {
+            matrix = levelService.toBlockMatrix(level.getBlockSchema());
+        } catch (Exception e) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "El nivel ID " + level.getId() + " tiene un esquema inválido:\n" + e.getMessage(),
+                    "Error de Esquema de Nivel",
+                    JOptionPane.ERROR_MESSAGE
+            );
+            playButton.setEnabled(false);
+            return;
+        }
+
+        Rectangle area = border.getInnerBounds();
+        int cols = LevelService.COLUMNS; // 15
+        int rows = LevelService.ROWS;    // 10
+        int blockW = (area.width - 6) / cols;
+        int blockH = 20;
+        int gridStartX = area.x + 3;
+        int gridStartY = area.y + 15;
+
+        this.blocks = new BlockComponent[rows][cols];
+        this.blockList.clear();
+
+        for (int c = 0; c < cols; c++) {
+            for (int r = 0; r < rows; r++) {
+                String blockType = matrix[c][r];
+                if (blockType != null) {
+                    int bx = gridStartX + (c * blockW);
+                    int by = gridStartY + (r * blockH);
+                    BlockComponent block = new BlockComponent(bx, by, blockW, blockH, blockType);
+                    this.blocks[r][c] = block;
+                    this.blockList.add(block);
+                    gamePanel.add(block, Integer.valueOf(0));
+                }
+            }
+        }
+
+        if (gameLoop != null) {
+            gameLoop.setBlocks(this.blocks);
+            gameLoop.nextRound();
+        }
+
+        levelPanel.setLevel(currentLevelIndex + 1);
+        if (background != null) {
+            background.setBackgroundImage(level.getBackgroundImage());
+        }
+        MusicPlayer.getInstance().playLevelMusic(level.getBackgroundAudio());
+
+        gamePanel.revalidate();
+        gamePanel.repaint();
+    }
+
+    private void removeBlocks() {
+        for (BlockComponent b : blockList) {
+            if (b != null) {
+                gamePanel.remove(b);
+            }
+        }
+        blockList.clear();
+        if (this.blocks != null) {
+            for (int r = 0; r < this.blocks.length; r++) {
+                if (this.blocks[r] != null) {
+                    for (int c = 0; c < this.blocks[r].length; c++) {
+                        this.blocks[r][c] = null;
+                    }
+                }
+            }
         }
     }
 
@@ -256,45 +403,39 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
 
     @Override
     public void onLevelStarted(int levelNumber) {
-        this.nivelProgreso = levelNumber;
         levelPanel.setLevel(levelNumber);
     }
 
     @Override
-    public void onCollisionOccurred(main.com.breakbreak.enums.CollisionType type) {}
+    public void onCollisionOccurred(CollisionType type) {}
 
     @Override
     public void onVictory(int finalScore) {
-        MusicPlayer.getInstance().playWinMusic();
+        levelsCompleted++;
 
-        playButton.setEnabled(false);
-        playButton.setText("¡VICTORIA!");
-
-        resetButton.setEnabled(true);
-        resetButton.setText("SIG. NIVEL");
-
-        for (java.awt.event.ActionListener al : resetButton.getActionListeners()) {
-            resetButton.removeActionListener(al);
+        if (levelsCompleted < levels.size()) {
+            currentLevelIndex++;
+            Level nextLevel = levels.get(currentLevelIndex);
+            loadLevel(nextLevel);
+            playButton.setEnabled(true);
+            playButton.setText("JUGAR");
+            gamePanel.requestFocusInWindow();
+            return;
         }
 
-        resetButton.addActionListener(e -> avanzarSiguienteNivel());
-
-        WinPanel winPanel = new WinPanel(finalScore);
-        // Igualar dimensiones exactas con GameOverPanel (0, 0, 480, 740)
-        winPanel.setBounds(0, 0, 480, 740);
-        gamePanel.add(winPanel, Integer.valueOf(15));
-        gamePanel.revalidate();
-        gamePanel.repaint();
+        this.pendingWin = true;
+        showNameEntry(finalScore, true);
     }
+
     @Override
     public void onGameOver(int finalScore) {
-        // Primero muestra el panel para que el jugador ingrese su nombre (Entregable 6)
-        showNameEntry(finalScore);
+        this.pendingWin = false;
+        showNameEntry(finalScore, false);
     }
 
-    private void showNameEntry(int score) {
+    private void showNameEntry(int score, boolean won) {
         playButton.setEnabled(false);
-        playButton.setText("DERROTA");
+        playButton.setText(won ? "¡VICTORIA!" : "DERROTA");
         resetButton.setEnabled(false);
 
         nameEntryPanel.showWithScore(score);
@@ -303,25 +444,49 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
         gamePanel.repaint();
     }
 
-    private void saveScoreAndShowGameOver() {
+    private void finishGameAndSaveScore(boolean won) {
+        if (scoreSaved) {
+            return;
+        }
+
         String nombre = nameEntryPanel.getPlayerName();
         if (nombre.isEmpty()) {
             nombre = "Jugador";
         }
-        int puntaje = nameEntryPanel.getFinalScore();
+        int puntajeFinal = (gameLoop != null) ? gameLoop.getScore() : nameEntryPanel.getFinalScore();
+        String fechaActual = LocalDate.now().toString();
 
-        // Guardar en scores.score (ordena y mantiene Top 20) y actualizar el récord visual
-        scoreManager.addScore(nombre, puntaje);
-        this.currentRecord = scoreManager.getHighestScore();
-        recordPanel.setRecord(this.currentRecord);
-        recordPanel.repaint();
+        Score nuevoRegistro = new Score(nombre, puntajeFinal, fechaActual);
 
-        // Ocultar el panel de nombre y mostrar la pantalla final de GameOver con su música
+        try {
+            scoreService.saveScore(nuevoRegistro);
+            scoreSaved = true;
+        } catch (Exception e) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Error al guardar la puntuación en SQLite:\n" + e.getMessage() + "\nInténtalo de nuevo.",
+                    "Error de Persistencia",
+                    JOptionPane.ERROR_MESSAGE
+            );
+            return;
+        }
+
         nameEntryPanel.setVisible(false);
-        MusicPlayer.getInstance().playGameOverMusic();
 
-        gamePanel.setComponentZOrder(gameOverPanel, 0);
-        gameOverPanel.setVisible(true);
+        if (won) {
+            MusicPlayer.getInstance().playWinMusic();
+            if (winPanel != null) {
+                gamePanel.remove(winPanel);
+            }
+            winPanel = new WinPanel(puntajeFinal);
+            winPanel.setBounds(0, 0, gamePanel.getWidth(), gamePanel.getHeight());
+            gamePanel.add(winPanel, Integer.valueOf(15));
+            gamePanel.setComponentZOrder(winPanel, 0);
+        } else {
+            MusicPlayer.getInstance().playGameOverMusic();
+            gamePanel.setComponentZOrder(gameOverPanel, 0);
+            gameOverPanel.setVisible(true);
+        }
 
         resetButton.setEnabled(true);
         resetButton.setText("REINICIAR");
@@ -335,26 +500,37 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
 
         scorePanel.setScore(0);
         livePanel.setLives(3);
-        // Nota: currentRecord se conserva intacto en el HUD
 
-        this.nivelProgreso = 1;
-        levelPanel.setLevel(1);
+        this.scoreSaved = false;
+        this.pendingWin = false;
+        this.currentLevelIndex = 0;
+        this.levelsCompleted = 0;
 
         gameOverPanel.setVisible(false);
         if (nameEntryPanel != null) {
             nameEntryPanel.setVisible(false);
         }
 
-        for (java.awt.event.ActionListener al : resetButton.getActionListeners()) {
-            resetButton.removeActionListener(al);
+        if (winPanel != null) {
+            gamePanel.remove(winPanel);
+            winPanel = null;
         }
-        resetButton.addActionListener(e -> {
-            if (gameLoop != null) gameLoop.resetGame();
-            gamePanel.requestFocusInWindow();
-        });
 
-        playButton.setText("JUGAR");
-        playButton.setEnabled(true);
+        for (Component c : gamePanel.getComponents()) {
+            if (c instanceof WinPanel) {
+                gamePanel.remove(c);
+            }
+        }
+
+        if (levels != null && !levels.isEmpty()) {
+            loadLevel(levels.get(0));
+            playButton.setText("JUGAR");
+            playButton.setEnabled(true);
+        } else {
+            playButton.setText("SIN NIVELES");
+            playButton.setEnabled(false);
+        }
+
         resetButton.setText("REINICIAR");
         resetButton.setEnabled(false);
 
@@ -362,90 +538,8 @@ public class BrickBreakApp extends JFrame implements GameEventListener {
             bonoSidebarPanel.reset();
         }
 
-        if (background != null) {
-            background.cambiarFondoPorNivel(1);
-        }
-
-        for (Component c : gamePanel.getComponents()) {
-            if (c instanceof WinPanel) {
-                gamePanel.remove(c);
-            }
-        }
-
         ball.setVisible(true);
         paddle.setVisible(true);
-        gamePanel.revalidate();
-        gamePanel.repaint();
-        gamePanel.requestFocusInWindow();
-    }
-
-    /**
-     * Avanza al siguiente nivel, actualiza el LevelPanel e inicia una nueva pista musical aleatoria.
-     */
-    public void avanzarSiguienteNivel() {
-        nivelProgreso++;
-
-        // 1. Sincronizar el incremento numérico en el LevelPanel
-        this.onLevelStarted(nivelProgreso);
-
-        // 2. Iniciar nueva pista musical aleatoria distinta a la anterior
-        MusicPlayer.getInstance().playLevelMusic();
-
-        if (background != null) {
-            background.cambiarFondoPorNivel(nivelProgreso);
-        }
-
-        // 3. Limpiar todos los bloques remanentes de Swing del JLayeredPane izquierdo
-        if (this.blocks != null) {
-            for (int r = 0; r < 7; r++) {
-                for (int c = 0; c < 6; c++) {
-                    if (this.blocks[r][c] != null) {
-                        gamePanel.remove(this.blocks[r][c]);
-                    }
-                }
-            }
-        }
-
-        // 4. Solicitar a la fábrica la construcción del mapa procedural en la matriz bidimensional
-        Rectangle area = border.getInnerBounds();
-        this.blocks = main.com.breakbreak.core.BlockFactory.generarNivelInfinito(
-                nivelProgreso, 69, 20, area.x + 3, area.y + 15
-        );
-
-        // 5. Poblar las colecciones e inyectar cada bloque al contenedor gráfico base
-        blockList.clear();
-        for (int r = 0; r < 7; r++) {
-            for (int c = 0; c < 6; c++) {
-                BlockComponent b = this.blocks[r][c];
-                blockList.add(b);
-                gamePanel.add(b, Integer.valueOf(0));
-            }
-        }
-
-        // 6. Reiniciar coordenadas físicas y pasar la nueva matriz de memoria al GameLoop
-        gameLoop.resetGameParaSiguienteNivel(this.blocks);
-
-        // 7. Restaurar el botón de reinicio estándar de la botonera
-        for (java.awt.event.ActionListener al : resetButton.getActionListeners()) {
-            resetButton.removeActionListener(al);
-        }
-        resetButton.addActionListener(e -> {
-            if (gameLoop != null) gameLoop.resetGame();
-            gamePanel.requestFocusInWindow();
-        });
-
-        resetButton.setText("REINICIAR");
-        resetButton.setEnabled(false);
-        playButton.setText("JUGAR");
-        playButton.setEnabled(true);
-
-        // Remoción del letrero gráfico de victoria del nivel anterior
-        for (Component c : gamePanel.getComponents()) {
-            if (c instanceof WinPanel) {
-                gamePanel.remove(c);
-            }
-        }
-
         gamePanel.revalidate();
         gamePanel.repaint();
         gamePanel.requestFocusInWindow();
